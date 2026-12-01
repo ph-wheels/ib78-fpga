@@ -1,0 +1,93 @@
+// ============================================================================
+// ib78_top.v - Alhambra II (iCE40HX4K-TQ144) top level
+//
+// Pins (see ib78_alhambra2.pcf):
+//   CLK        12 MHz oscillator           -> PLL -> 48 MHz
+//   RX / TX    USB serial (FTDI channel 1)
+//   CTS        to the PC: low = send more   RTS  from the PC (optional)
+//   D0         PROG   from the instrument
+//   D1..D4     P20..P23  (bidirectional)
+//   D5         CS#    optional; leave open if CS# is tied to GND (pull-up
+//              inside, and USE_CS = 0 ignores it anyway)
+//   LED0  byte to instrument     LED1  byte from instrument
+//   LED2  PC held off (XOFF)     LED3  ready for instrument output
+//   LED7  heartbeat
+// ============================================================================
+module ib78_top #(
+    parameter integer BAUD          = 115_200,
+    parameter         ECHO          = 0,
+    parameter         ALWAYS_LISTEN = 0,
+    parameter         USE_RTS       = 0,
+    parameter         USE_CS        = 0
+) (
+    input  wire       CLK,
+    input  wire       RX,
+    output wire       TX,
+    output wire       CTS,
+    input  wire       RTS,
+    input  wire       PROG,
+    input  wire       CSN,
+    inout  wire [3:0] P2,
+    output wire [7:0] LED
+);
+    // ---------------------------------------------- clock and reset
+    wire clk, locked;
+`ifdef SYNTHESIS
+    SB_PLL40_CORE #(
+        .FEEDBACK_PATH("SIMPLE"),
+        .DIVR(4'b0000),          // 12 MHz * 64 / 16 = 48 MHz
+        .DIVF(7'b0111111),
+        .DIVQ(3'b100),
+        .FILTER_RANGE(3'b001)
+    ) u_pll (
+        .REFERENCECLK(CLK), .PLLOUTCORE(), .PLLOUTGLOBAL(clk),
+        .LOCK(locked), .RESETB(1'b1), .BYPASS(1'b0)
+    );
+`else
+    assign clk = CLK;            // simulation: drive CLK at 48 MHz
+    assign locked = 1'b1;
+`endif
+
+    reg [15:0] por = 16'd0;
+    wire rst = ~por[15];
+    always @(posedge clk)
+        if (!locked) por <= 16'd0;
+        else if (!por[15]) por <= por + 1'b1;
+
+    // ---------------------------------------------- bus pins
+    wire [3:0] p2_out, p2_in;
+    wire       p2_oe;
+`ifdef SYNTHESIS
+    // explicit iCE40 I/O cells: tri-state output, plain input
+    genvar g;
+    generate for (g = 0; g < 4; g = g + 1) begin : g_p2
+        SB_IO #(.PIN_TYPE(6'b1010_01), .PULLUP(1'b0)) u_io (
+            .PACKAGE_PIN(P2[g]), .OUTPUT_ENABLE(p2_oe),
+            .D_OUT_0(p2_out[g]), .D_IN_0(p2_in[g]));
+    end endgenerate
+`else
+    assign P2 = p2_oe ? p2_out : 4'bzzzz;
+    assign p2_in = P2;
+`endif
+    wire cs_n = USE_CS ? CSN : 1'b0;
+
+    // ---------------------------------------------- core
+    wire st_out, st_in, st_hold, st_listen;
+    ib78_core #(.BAUD(BAUD), .ECHO(ECHO), .ALWAYS_LISTEN(ALWAYS_LISTEN),
+                .USE_RTS(USE_RTS)) u_core (
+        .clk(clk), .rst(rst),
+        .uart_rx_pin(RX), .uart_tx_pin(TX), .cts_n(CTS), .rts_n(RTS),
+        .prog_pin(PROG), .cs_n_pin(cs_n), .p2_pin(p2_in),
+        .p2_out(p2_out), .p2_oe(p2_oe),
+        .st_out(st_out), .st_in(st_in), .st_hold(st_hold), .st_listen(st_listen));
+
+    // ---------------------------------------------- LEDs
+    reg [21:0] s0 = 0, s1 = 0;            // ~87 ms pulse stretch
+    reg [25:0] hb = 0;
+    always @(posedge clk) begin
+        hb <= hb + 1'b1;
+        if (st_out) s0 <= {22{1'b1}}; else if (s0 != 0) s0 <= s0 - 1'b1;
+        if (st_in)  s1 <= {22{1'b1}}; else if (s1 != 0) s1 <= s1 - 1'b1;
+    end
+    assign LED = {hb[25], 3'b000, st_listen, st_hold, (s1 != 0), (s0 != 0)};
+endmodule

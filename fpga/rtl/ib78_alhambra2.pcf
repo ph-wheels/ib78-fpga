@@ -1,0 +1,21 @@
+# Alhambra II pin assignments for ib78_top
+set_io CLK  49
+set_io RX   62
+set_io TX   61
+set_io CTS  56
+set_io RTS  60
+# 5V-tolerant header (200 ohm series resistors on the board)
+set_io PROG   2   # D0
+set_io P2[0]  1   # D1  -> 8243 pin 11 (P20)
+set_io P2[1]  4   # D2  -> 8243 pin 10 (P21)
+set_io P2[2]  3   # D3  -> 8243 pin 9  (P22)
+set_io P2[3]  8   # D4  -> 8243 pin 8  (P23)
+set_io CSN    7   # D5  (optional)
+set_io LED[0] 45
+set_io LED[1] 44
+set_io LED[2] 43
+set_io LED[3] 42
+set_io LED[4] 41
+set_io LED[5] 39
+set_io LED[6] 38
+set_io LED[7] 37

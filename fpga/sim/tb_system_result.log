@@ -1,0 +1,21 @@
+--- reset
+--- 1: PC sends ALM CR LF
+   PC received: "NFC  0000.     ~|"   (~ = CR, | = LF)
+--- 2: leading spaces and backspace: '  tex<BS>st' CR
+   PC received: "ERR 06         ~|"   (~ = CR, | = LF)
+--- 3: 30 lines sent back to back while the instrument is busy for 40 ms
+   [20 ms simulated] instrument lines 2, PC chars 34
+   [40 ms simulated] instrument lines 2, PC chars 34
+   [60 ms simulated] instrument lines 4, PC chars 34
+   [80 ms simulated] instrument lines 17, PC chars 34
+   [100 ms simulated] instrument lines 27, PC chars 34
+   [120 ms simulated] instrument lines 32, PC chars 86
+   [140 ms simulated] instrument lines 32, PC chars 316
+   [160 ms simulated] instrument lines 32, PC chars 544
+   instrument got 32 lines in total, PC got 32 reply lines; XOFF sent 1 times, XON 1 times; line buffer peak 274 of 512 bytes
+   PC received: "NFC  0000.     ~|NFC  0000.     ~|"   (~ = CR, | = LF)
+--- 4: PC pauses the reply with XOFF
+   1 character(s) arrived in the 2 ms after XOFF (ok: only what was already in flight)
+   PC received: "NFC  0000.     ~|"   (~ = CR, | = LF)
+--- result: 0 error(s)
+tb_system.v:258: $finish called at 169413846062 (1ps)
