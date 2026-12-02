@@ -18,8 +18,10 @@ module tb_system;
     assign P2 = p2_en ? p2_drv : 4'bzzzz;
     pullup (P2[0]); pullup (P2[1]); pullup (P2[2]); pullup (P2[3]);
 
+    wire mon_to, mon_from;
     ib78_top dut (.CLK(clk), .RX(pc_tx), .TX(dut_tx), .CTS(cts_n), .RTS(1'b0),
-                  .PROG(prog), .CSN(1'b0), .P2(P2), .LED(led));
+                  .PROG(prog), .CSN(1'b0), .P2(P2),
+                  .MON_TO_INST(mon_to), .MON_FROM_INST(mon_from), .LED(led));
 
     integer errors = 0;
 
@@ -88,9 +90,12 @@ module tb_system;
     end
     endtask
 
+    reg [7:0] sent [0:16383];               // everything the instrument sent
+    integer   sent_n = 0;
     task inst_tx_byte(input [7:0] b);        // instrument sends one byte
         integer k;
     begin
+        sent[sent_n] = b; sent_n = sent_n + 1;
         bus(WR, 2'd0, b[3:0]);                   // WRITE P4
         bus(WR, 2'd1, b[7:4]);                   // WRITE P5
         bus(AN, 2'd3, 4'hB);                     // STROBE low (P7.2)
@@ -181,6 +186,37 @@ module tb_system;
         else begin pc_got[pc_n] = c; pc_n = pc_n + 1; end
     end
 
+    // ------------------------------------------------------ monitor pins
+    localparam real MBIT = 1.0e9 / 230400.0;
+    reg [7:0] mto [0:16383];  integer mto_n = 0;
+    reg [7:0] mfr [0:16383];  integer mfr_n = 0;
+    always @(negedge mon_to) begin : rx_mto
+        reg [7:0] c; integer b;
+        #(MBIT * 1.5);
+        for (b = 0; b < 8; b = b + 1) begin c[b] = mon_to; #(MBIT); end
+        mto[mto_n] = c; mto_n = mto_n + 1;
+    end
+    always @(negedge mon_from) begin : rx_mfr
+        reg [7:0] c; integer b;
+        #(MBIT * 1.5);
+        for (b = 0; b < 8; b = b + 1) begin c[b] = mon_from; #(MBIT); end
+        mfr[mfr_n] = c; mfr_n = mfr_n + 1;
+    end
+
+    task check_monitors;
+        integer k, bad;
+    begin
+        bad = 0;
+        if (mto_n != got_n) bad = bad + 1;
+        for (k = 0; k < got_n && k < mto_n; k = k + 1) if (mto[k] !== got[k]) bad = bad + 1;
+        if (mfr_n != sent_n) bad = bad + 1;
+        for (k = 0; k < sent_n && k < mfr_n; k = k + 1) if (mfr[k] !== sent[k]) bad = bad + 1;
+        $display("   monitor D8: %0d bytes (instrument received %0d); monitor D9: %0d bytes (instrument sent %0d); %0d mismatch(es)",
+                 mto_n, got_n, mfr_n, sent_n, bad);
+        errors = errors + bad;
+    end
+    endtask
+
     // ------------------------------------------------------------- checks
     task expect_inst(input integer from, input [8*64-1:0] s, input integer len);
         integer k;
@@ -253,6 +289,10 @@ module tb_system;
         pc_send(8'h11);
         wait (pc_n >= t0 + 17); #200_000;
         show_pc(t0, pc_n);
+
+        $display("--- 5: monitor pins carry exactly the instrument traffic");
+        #3_000_000;
+        check_monitors;
 
         $display("--- result: %0d error(s)", errors);
         $finish;

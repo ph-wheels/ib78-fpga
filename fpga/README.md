@@ -17,6 +17,19 @@ the IB78's handshake behind it.
 | D5 | 7 | CS# (not needed: tied to GND on the IB78) | 6 |
 | GND | | GND | 12 |
 
+Four more header pins are diagnostic outputs for a logic analyzer:
+
+| Header pin | FPGA pin | Signal | Decode as |
+|---|---|---|---|
+| D6 | 10 | MON_RX: copy of the serial line PC → FPGA | UART 115200 8N1 |
+| D7 | 9 | MON_TX: copy of the serial line FPGA → PC | UART 115200 8N1 |
+| D8 | 20 | MON_TO_INST: each byte sent to the instrument | UART 230400 8N1 |
+| D9 | 19 | MON_FROM_INST: each byte received from the instrument | UART 230400 8N1 |
+
+All four are 3.3V outputs; set the analyzer's threshold for 3.3V logic.
+D8 and D9 run at 230400 baud so they always keep up with the instrument
+bus; sampling at 2 MHz or faster is enough to decode them.
+
 Do **not** connect the 8243 socket's VCC (pin 24) to the FPGA board.
 
 A simple way to connect: take the 8243 out of its socket on the IB78 and
@@ -73,8 +86,8 @@ Or with the open-source tools directly:
 
 A ready-made bitstream is in `build/ib78.bin`.
 
-Result: 1055 of 7680 logic cells (13 %), 2 block RAMs, timing met with
-the clock at 48 MHz (about 78 MHz possible).
+Result: 1317 of 7680 logic cells (17 %), 4 block RAMs, timing met with
+the clock at 48 MHz (about 86 MHz possible).
 
 ## Settings (parameters of `ib78_top`)
 
@@ -95,6 +108,7 @@ the clock at 48 MHz (about 78 MHz possible).
 | `rtl/host_rx.v` | characters from the PC to command lines |
 | `rtl/ib78_core.v` | buffers, flow control, serial output |
 | `rtl/uart.v`, `rtl/fifo.v` | 8N1 UART, FIFOs |
+| `rtl/mon_tx.v` | diagnostic serial outputs for the instrument traffic |
 | `rtl/ib78_top.v` | Alhambra II top level: PLL 12→48 MHz, pins, LEDs |
 | `rtl/ib78_alhambra2.pcf` | pin assignments |
 | `sim/tb_replay.v` | feeds the real logic-analyzer waveform into the 8243 logic |
@@ -114,6 +128,8 @@ the clock at 48 MHz (about 78 MHz possible).
     one XOFF, one XON, buffer peak 274 of 512 bytes, all lines and
     replies intact
   - an XOFF from the PC pauses the reply
+  - the diagnostic outputs D8 and D9 carry exactly the bytes the
+    instrument received and sent
   - no bus contention: the FPGA only drives P20–P23 from 0.5 µs after
     PROG falls until PROG rises, as the real 8243 does
 

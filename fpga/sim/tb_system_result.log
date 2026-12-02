@@ -17,5 +17,7 @@
 --- 4: PC pauses the reply with XOFF
    1 character(s) arrived in the 2 ms after XOFF (ok: only what was already in flight)
    PC received: "NFC  0000.     ~|"   (~ = CR, | = LF)
+--- 5: monitor pins carry exactly the instrument traffic
+   monitor D8: 796 bytes (instrument received 796); monitor D9: 561 bytes (instrument sent 561); 0 mismatch(es)
 --- result: 0 error(s)
-tb_system.v:258: $finish called at 169413846062 (1ps)
+sim/tb_system.v:298: $finish called at 172413846062 (1ps)

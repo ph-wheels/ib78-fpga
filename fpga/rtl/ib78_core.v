@@ -19,7 +19,8 @@ module ib78_core #(
     parameter integer AW            = 9,     // FIFO size 2^AW bytes (512)
     parameter integer XOFF_AT       = 256,   // bytes waiting -> send XOFF
     parameter integer XON_AT        = 64,    // bytes waiting -> send XON
-    parameter integer GAP_US        = 20
+    parameter integer GAP_US        = 20,
+    parameter integer MON_BAUD      = 230_400  // diagnostic outputs D8/D9
 ) (
     input  wire       clk,
     input  wire       rst,
@@ -38,7 +39,10 @@ module ib78_core #(
     output wire       st_out,      // byte sent to instrument (pulse)
     output wire       st_in,       // byte received from instrument (pulse)
     output wire       st_hold,     // PC is being held off
-    output wire       st_listen    // ready for instrument output
+    output wire       st_listen,   // ready for instrument output
+    // diagnostic serial copies of the instrument traffic
+    output wire       mon_to_inst,
+    output wire       mon_from_inst
 );
     // ------------------------------------------------ UART
     wire       rx_valid;
@@ -121,6 +125,7 @@ module ib78_core #(
         .wr_stb(wr_stb), .rd_stb(rd_stb), .last_port(last_port));
 
     wire ready_n;
+    wire [7:0] mon_out_byte, mon_in_byte;
     inst_side #(.CLK_HZ(CLK_HZ), .GAP_US(GAP_US)) u_inst (
         .clk(clk), .rst(rst),
         .p4_lat(p4_lat), .p5_lat(p5_lat), .p7_lat(p7_lat),
@@ -128,7 +133,13 @@ module ib78_core #(
         .lf_avail(lf_avail), .lf_rd(lf_rd), .lf_rdata(lf_rdata),
         .tx_req(inst_req), .tx_data(inst_data), .tx_ack(inst_ack),
         .tx_room(tx_room), .listen(listen), .line_done(line_done),
-        .act_out(st_out), .act_in(st_in), .ready_n_o(ready_n));
+        .act_out(st_out), .act_in(st_in), .ready_n_o(ready_n),
+        .mon_out_byte(mon_out_byte), .mon_in_byte(mon_in_byte));
+
+    mon_tx #(.CLK_HZ(CLK_HZ), .BAUD(MON_BAUD)) u_mon_out (
+        .clk(clk), .rst(rst), .wr(st_out), .data(mon_out_byte), .tx(mon_to_inst));
+    mon_tx #(.CLK_HZ(CLK_HZ), .BAUD(MON_BAUD)) u_mon_in (
+        .clk(clk), .rst(rst), .wr(st_in), .data(mon_in_byte), .tx(mon_from_inst));
 
     // ------------------------------------------------ flow control to the PC
     localparam T_IDLE = 2'd0, T_RD = 2'd1, T_GO = 2'd2, T_WAIT = 2'd3;

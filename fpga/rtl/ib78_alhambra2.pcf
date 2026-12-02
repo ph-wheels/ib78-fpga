@@ -11,6 +11,10 @@ set_io P2[1]  4   # D2  -> 8243 pin 10 (P21)
 set_io P2[2]  3   # D3  -> 8243 pin 9  (P22)
 set_io P2[3]  8   # D4  -> 8243 pin 8  (P23)
 set_io CSN    7   # D5  (optional)
+set_io MON_RX 10  # D6  monitor: PC -> FPGA serial
+set_io MON_TX 9   # D7  monitor: FPGA -> PC serial
+set_io MON_TO_INST   20  # D8  monitor: bytes to the instrument (230400 8N1)
+set_io MON_FROM_INST 19  # D9  monitor: bytes from the instrument (230400 8N1)
 set_io LED[0] 45
 set_io LED[1] 44
 set_io LED[2] 43

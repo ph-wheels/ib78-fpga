@@ -44,7 +44,9 @@ module inst_side #(
     output reg        line_done,        // pulse: a full line came from the instrument
     output reg        act_out,          // pulse per byte sent to the instrument
     output reg        act_in,           // pulse per byte from the instrument
-    output wire       ready_n_o
+    output wire       ready_n_o,
+    output wire [7:0] mon_out_byte,     // byte just sent   (valid with act_out)
+    output wire [7:0] mon_in_byte       // byte just taken  (valid with act_in)
 );
     localparam integer GAP  = CLK_HZ / 1_000_000 * GAP_US;
     localparam integer TMO  = CLK_HZ / 1000 * TMO_MS;
@@ -63,6 +65,8 @@ module inst_side #(
     assign p6_in = {ack_n, rdy_n, 1'b0, stb_n};
     assign p7_in = p7_lat;
     assign ready_n_o = rdy_n;
+    assign mon_out_byte = cur;
+    assign mon_in_byte  = inb;
 
     // ------------------------------------------------ to the instrument
     localparam O_IDLE = 3'd0, O_LOAD = 3'd1, O_GET = 3'd2, O_WRDY = 3'd3,

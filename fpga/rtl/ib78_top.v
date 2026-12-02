@@ -9,6 +9,10 @@
 //   D1..D4     P20..P23  (bidirectional)
 //   D5         CS#    optional; leave open if CS# is tied to GND (pull-up
 //              inside, and USE_CS = 0 ignores it anyway)
+//   D6         MON_RX copy of RX: what the PC sends      (logic analyzer)
+//   D7         MON_TX copy of TX: what the FPGA sends    (logic analyzer)
+//   D8         MON_TO_INST    bytes sent to the instrument      (230400 8N1)
+//   D9         MON_FROM_INST  bytes received from the instrument (230400 8N1)
 //   LED0  byte to instrument     LED1  byte from instrument
 //   LED2  PC held off (XOFF)     LED3  ready for instrument output
 //   LED7  heartbeat
@@ -28,8 +32,16 @@ module ib78_top #(
     input  wire       PROG,
     input  wire       CSN,
     inout  wire [3:0] P2,
+    output wire       MON_RX,
+    output wire       MON_TX,
+    output wire       MON_TO_INST,
+    output wire       MON_FROM_INST,
     output wire [7:0] LED
 );
+    // ---------------------------------------------- serial monitor outputs
+    assign MON_RX = RX;
+    assign MON_TX = TX;
+
     // ---------------------------------------------- clock and reset
     wire clk, locked;
 `ifdef SYNTHESIS
@@ -79,7 +91,8 @@ module ib78_top #(
         .uart_rx_pin(RX), .uart_tx_pin(TX), .cts_n(CTS), .rts_n(RTS),
         .prog_pin(PROG), .cs_n_pin(cs_n), .p2_pin(p2_in),
         .p2_out(p2_out), .p2_oe(p2_oe),
-        .st_out(st_out), .st_in(st_in), .st_hold(st_hold), .st_listen(st_listen));
+        .st_out(st_out), .st_in(st_in), .st_hold(st_hold), .st_listen(st_listen),
+        .mon_to_inst(MON_TO_INST), .mon_from_inst(MON_FROM_INST));
 
     // ---------------------------------------------- LEDs
     reg [21:0] s0 = 0, s1 = 0;            // ~87 ms pulse stretch
