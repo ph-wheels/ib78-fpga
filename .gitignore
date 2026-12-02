@@ -1,0 +1,15 @@
+# Logs
+logs
+*.log
+
+# Dependency directories
+node_modules/
+
+# Environment variables
+.env
+.env.*
+
+# Mis
+*.pem
+*.key
+.DS_Store
