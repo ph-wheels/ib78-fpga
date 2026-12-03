@@ -286,7 +286,9 @@ def make_layout(sg):
         [sg.Text("Test type", size=LBL),
          sg.Combo(TST_TYPE, default_value=TST_TYPE[0], key="tst_type",
                   readonly=True, size=(20, 1))],
-        [sg.Text("", size=LBL), sg.Checkbox("Run all tests", default=False, key="run_all")],
+        [sg.Checkbox("Calibrated", default=False, key="cal_oke"),
+         sg.Checkbox("Run all tests", default=False, key="run_all")],         
+        #[sg.Text("", size=LBL), sg.Checkbox("Run all tests", default=False, key="run_all")],
     ]
     RES = (20, 1)
     results = [
@@ -359,25 +361,29 @@ def main():
             last["line"] = None                 # show the reply to this command
 
         elif event == "Test" and (worker is None or not worker.is_alive()):
-            for key in RESULT_KEYS.values():
-                window[key].update("")
-            params = {"type": CAP_ABRV[CAP_TYPE.index(values["cap_type"])]}
-            problem = None
-            for field in ("volt", "value", "tol_plus", "tol_minus"):
-                params[field], err = chk_fmt(values[field], field)
-                problem = problem or err
-            if problem:
-                window["-STS-"].update(problem)
-                continue
-            tests = TST_ABRV if values["run_all"] else \
-                [TST_ABRV[TST_TYPE.index(values["tst_type"])]]
-            stop_flag.clear()
-            window["Test"].update(disabled=True)
-            window["-STS-"].update("Testing...")
-            worker = threading.Thread(target=run_sequence,
-                                      args=(link, params, tests, post, stop_flag),
-                                      daemon=True)
-            worker.start()
+            if values["cal_oke"]:
+                for key in RESULT_KEYS.values():
+                    window[key].update("")
+                params = {"type": CAP_ABRV[CAP_TYPE.index(values["cap_type"])]}
+                problem = None
+                for field in ("volt", "value", "tol_plus", "tol_minus"):
+                    params[field], err = chk_fmt(values[field], field)
+                    problem = problem or err
+                if problem:
+                    window["-STS-"].update(problem)
+                    continue
+                tests = TST_ABRV if values["run_all"] else \
+                    [TST_ABRV[TST_TYPE.index(values["tst_type"])]]
+                stop_flag.clear()
+                window["Test"].update(disabled=True)
+                window["-STS-"].update("Testing...")
+                worker = threading.Thread(target=run_sequence,
+                                          args=(link, params, tests, post, stop_flag),
+                                          daemon=True)
+                worker.start()
+            else:
+                status = "Calibrate instrument !! (Zero & Open)"
+                post("-STATUS-", status)
 
         elif event == "Stop":
             if worker is not None and worker.is_alive():
