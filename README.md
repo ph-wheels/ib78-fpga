@@ -1,7 +1,7 @@
 # IB78 FPGA replacement
 
 An FPGA replacement for the Sencore IB78 interface board, which connects a
-Sencore instrument to a computer. It runs on an Alhambra II board
+Sencore instrument (used here with an LC102) to a computer. It runs on an Alhambra II board
 (Lattice iCE40HX4K) and connects to the computer over USB.
 
 Seen from the instrument, the FPGA behaves like the IB78: an Intel 8243
@@ -15,6 +15,7 @@ Sencore. "Sencore" and "IB78" are used only to say what this works with.
 | Folder | Contents |
 |---|---|
 | `fpga/` | Verilog design, pin file, ready-made bitstream, testbenches; see `fpga/README.md` for wiring, building and use |
+| `app/` | Python program that runs the LC102's capacitor tests through the interface |
 | `tools/8243_model/` | simple Verilog model of the 8243 with a testbench |
 | `tools/dsview_decoder/` | 8243 protocol decoder for DSView (DSLogic analyzers) |
 | `WRITEUP.md` | how the IB78 was reverse engineered and the replacement designed |
@@ -32,3 +33,13 @@ Sencore. "Sencore" and "IB78" are used only to say what this works with.
 
 MIT (see `LICENSE`), except `tools/dsview_decoder`, which is GPL v2 or
 later like other DSView and sigrok decoders.
+
+The program in `app/` uses FreeSimpleGUI (LGPL v3 or later) and pyserial
+(BSD), which are installed separately with pip and not included here.
+
+## Acknowledgements
+
+A completely redesigned is now available.
+This was made possible largely thanks with help of Claude) — a real game-changer for the codebase.
+
+Have fun building!
