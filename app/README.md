@@ -1,9 +1,11 @@
-# LC102 capacitor tester
+# LC102 capacitor and inductor tester
 
-A small Python program that runs capacitor tests on a Sencore LC102
-through the IB78 FPGA interface.
+A small Python program that runs capacitor and inductor tests on a
+Sencore LC102 through the IB78 FPGA interface.
 
-![The program window](window.png)
+![Capacitor mode](window_cap.png)
+
+![Inductor mode](window_ind.png)
 
 ## Requirements
 
@@ -20,17 +22,40 @@ part of this repository, so this program stays under the MIT licence.
 1. Set `PORT` at the top of `lc102_ib78.py` to the Alhambra II's serial
    port, for example `/dev/tty.usbserial-…` on macOS or `COM5` on Windows.
 2. Run `python3 lc102_ib78.py`.
-3. Choose the capacitor type, enter voltage, capacitance and tolerances,
-   choose a test (or "Run all tests") and press **Test**.
+3. In the **Test** frame, choose **Capacitor** or **Inductor**. The
+   settings of the other mode are greyed out.
+4. Fill in the settings, choose a test type (or tick **Run all tests**),
+   tick **Zero checked** once the instrument has been zeroed, and press
+   **Test**.
 
 A plain number gets the default unit: `10` becomes 10V in the voltage box,
-`100` becomes 100UF, and `10` becomes 10+% or 10-% in the tolerance boxes. A
-wrong unit, such as `100V` in the capacitance box, is reported in the status
-field and nothing is sent.
+`100` becomes 100UF, `470` becomes 470UH, and `10` becomes 10+% or 10-% in
+the tolerance boxes. A wrong unit, such as `100V` in the capacitance box,
+is reported in the status field and nothing is sent.
 
 Results appear as they arrive, with units and the instrument's G/B flag
-(probably good/bad). The console shows each command with its reply, with
-time stamps.
+(probably good/bad); the ringer test shows the number of rings. The console
+shows each command with its reply, with time stamps.
+
+### Commands sent
+
+| Test | Commands |
+|---|---|
+| Capacitor tests | type, voltage, value, tolerances (not for leakage tests), test code |
+| Inductance (IND) | type, value, IND |
+| Ringer (RIN) | type, RIN (a value gives ERR 03) |
+
+### Safety: 0V
+
+The working voltage is set to 0V:
+
+- at the end of every capacitor test sequence (done, error or Stop), and
+- whenever the program ends after capacitor mode was used: Exit, closing
+  the window, Ctrl+C, an error in the program, or the system ending it.
+
+It cannot be sent if the program is killed outright, the PC crashes, the
+USB cable is pulled or the PC loses power; the instrument then keeps the
+last voltage that was set.
 
 ## Settings at the top of the file
 

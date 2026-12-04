@@ -17,8 +17,10 @@ Changes from the first version:
     flag, and shown with units.
 """
 
+import atexit
 import queue
 import re
+import signal
 import threading
 import time
 
@@ -41,12 +43,23 @@ SEND_CPO_AT_END = True      # send CPO when a test sequence finishes
 CAP_TYPE = ["Aluminum Lytics", "Double Layer Lytics", "Tantalum Caps",
             "Ceramic Caps", "All Other Caps"]
 CAP_ABRV = ["ALM", "DBL", "TAN", "CER", "AOC"]
-TST_TYPE = ["Cap Value", "Cap Leakage (Curr)", "Cap Leakage (Ohms)",
+IND_TYPE = ["Coils","Yokes Flyback","Switching Xform"]
+IND_ABRV = ["COL","YFB","SWX"]
+C_T_TYPE = ["Cap Value", "Cap Leakage (Curr)", "Cap Leakage (Ohms)",
             "Dielectric Absorption", "Cap ESR"]
-TST_ABRV = ["CAP", "LKI", "LKR", "D/A", "ESR"]
+C_T_ABRV = ["CAP", "LKI", "LKR", "D/A", "ESR"]
+I_T_TYPE = ["Ind Value","Ind Ringer"]
+I_T_ABRV = ["IND","RIN"]
+ALL_TESTS = C_T_ABRV + I_T_ABRV
 RESULT_KEYS = {"CAP": "-CAP-", "LKI": "-LKI-", "LKR": "-LKR-",
-               "D/A": "-D/A-", "ESR": "-ESR-"}
-UNITS = {"CAP": "F", "LKI": "A", "LKR": "Ω", "D/A": "%", "ESR": "Ω"}
+               "D/A": "-D/A-", "ESR": "-ESR-", "IND": "-IND-", "RIN": "-RIN-"}
+UNITS = {"CAP": "F", "LKI": "A", "LKR": "Ω", "D/A": "%", "ESR": "Ω", "IND": "H"}
+
+# input boxes of each mode, for checking and for greying out the other mode
+CAP_FIELDS = ("volt", "value", "tol_plus", "tol_minus")
+IND_FIELDS = ("ind_value",)
+CAP_KEYS = ("cap_type", "c_t_type") + CAP_FIELDS
+IND_KEYS = ("ind_type", "i_t_type") + IND_FIELDS
 
 ERR_MSG = ["Component Type selection error",
            "Entered value beyond range of unit",
@@ -67,9 +80,11 @@ def err_txt(line):
         return "Unknown error: " + line
 
 
-UNIT_OK = {"volt": ["V"], "value": ["PF", "UF", "F"],
+UNIT_OK = {"volt": ["V"], "value": ["PF", "UF", "F"], "ind_value": ["UH", "MH", "H"],
            "tol_plus": ["+%"], "tol_minus": ["-%"]}
-FIELD_NAME = {"volt": "Working Voltage", "value": "Capacitor value",
+DEFAULT_UNIT = {"volt": "V", "value": "UF", "ind_value": "UH"}
+FIELD_NAME = {"volt": "Working voltage", "value": "Capacitor value",
+              "ind_value": "Induction value",
               "tol_plus": "Tolerance +", "tol_minus": "Tolerance -"}
 
 
@@ -92,7 +107,7 @@ def chk_fmt(text, field):
         if sign:
             return None, "%s: no sign allowed" % FIELD_NAME[field]
         if unit == "":
-            return num + UNIT_OK[field][0 if field == "volt" else 1], None
+            return num + DEFAULT_UNIT[field], None
         if unit in UNIT_OK[field]:
             return num + unit, None
     return None, "%s: use %s" % (FIELD_NAME[field], " or ".join(UNIT_OK[field]))
@@ -123,7 +138,10 @@ def parse_result(line):
         return name, None, flag, ("8888 (out of range?)  " + flag).strip()
     try:
         value = float(num)
-        text = eng(value, UNITS.get(name, ""))
+        if name == "RIN":                     # ringer: number of rings
+            text = "%d rings" % round(value)
+        else:
+            text = eng(value, UNITS.get(name, ""))
     except ValueError:
         value = None
         text = num
@@ -131,11 +149,18 @@ def parse_result(line):
 
 
 def build_commands(params, test):
-    """Setting lines followed by the test code. Tolerances are left out for
-    the leakage tests, as the first version intended."""
-    cmds = [params["type"], params["volt"], params["value"]]
-    if test not in ("LKI", "LKR"):
-        cmds += [params["tol_plus"], params["tol_minus"]]
+    """Setting lines followed by the test code.
+    Capacitors: type, voltage, value, tolerances (tolerances left out for
+    the leakage tests). Inductors: type and value; the ringer only the type."""
+    if test == "RIN":
+        cmds = [params["type"]]             # the ringer takes no value: sending
+                                            # one gave ERR 03 (beyond range of test)
+    elif test in I_T_ABRV:
+        cmds = [params["type"], params["ind_value"]]
+    else:
+        cmds = [params["type"], params["volt"], params["value"]]
+        if test not in ("LKI", "LKR"):
+            cmds += [params["tol_plus"], params["tol_minus"]]
     cmds = [c for c in cmds if c]          # no empty lines
     return cmds + [test]
 
@@ -212,6 +237,8 @@ class IB78Link:
                 return line
 
     def close(self):
+        if not self.ser.is_open:
+            return
         self._run = False
         self._thread.join(timeout=1)
         self.ser.close()
@@ -243,7 +270,7 @@ def run_sequence(link, params, tests, post, stop_flag):
                 post("-LOG-", "> " + cmd)
                 link.send(cmd)
                 prev = cmd
-                is_test = cmd in TST_ABRV
+                is_test = cmd in ALL_TESTS
                 # A setting is answered by NFC (or ERR); a test by its result.
                 # Other lines in between are repeats and are skipped here
                 # (the window still shows them).
@@ -259,6 +286,14 @@ def run_sequence(link, params, tests, post, stop_flag):
                     return
                 time.sleep(CMD_GAP)
     finally:
+        if params.get("mode") == "cap":
+            # Safety: every capacitor sequence ends at 0V - when it is
+            # done, after an error, and when it is stopped.
+            link.clear_replies()
+            post("-LOG-", "> 0V")
+            link.send("0V")
+            if link.wait_reply(REPLY_TIMEOUT, want=["NFC"]) is None:
+                status += " - WARNING: no reply to 0V, check the voltage"
         if SEND_CPO_AT_END or stop_flag.is_set():
             link.send("CPO")
             link.wait_reply(REPLY_TIMEOUT, want=["CPO"])
@@ -266,41 +301,95 @@ def run_sequence(link, params, tests, post, stop_flag):
         post("-STATUS-", status)
 
 
+# ---------------------------------------------------------------- safe shutdown
+EXIT_TIMEOUT = 3.0          # s to wait for each reply while shutting down
+
+
+def safe_shutdown(link, zero_volts):
+    """Leave the instrument safe, whichever way the program ends:
+    0V (when a capacitor test may have set a voltage), CPO, listening off.
+    Listening is switched on first so the replies can be checked."""
+    if link is None or not link.ser.is_open:
+        return
+    try:
+        link.listen_on()
+        time.sleep(0.2)
+        link.clear_replies()
+        if zero_volts:
+            link.send("0V")
+            if link.wait_reply(EXIT_TIMEOUT, want=["NFC"]) is None:
+                print("WARNING: no reply to 0V - check the instrument's voltage")
+            else:
+                print("%s   0V set" % time.strftime("%H:%M:%S"))
+        link.send("CPO")
+        link.wait_reply(EXIT_TIMEOUT, want=["CPO"])
+        link.listen_off()
+        link.ser.flush()                    # make sure everything has gone out
+        time.sleep(0.1)
+    except Exception as e:                  # never let shutdown itself crash
+        print("WARNING: shutdown problem:", e)
+    finally:
+        link.close()
+
+
 # ---------------------------------------------------------------- window
 def make_layout(sg):
-    """Two framed columns: settings on the left, results on the right.
-    Every label in a column has the same width, so the boxes line up."""
+    """Settings frames on the left, result frames on the right, and a test
+    frame below with the Capacitor / Inductor choice. Every label in a
+    frame has the same width, so the boxes line up."""
     LBL = (15, 1)
-    settings = [
+    HINT = (14, 1)
+    cap_settings = [
         [sg.Text("Cap type", size=LBL),
          sg.Combo(CAP_TYPE, default_value=CAP_TYPE[0], key="cap_type",
                   readonly=True, size=(20, 1))],
         [sg.Text("Working voltage", size=LBL), sg.Input(size=(8, 1), key="volt"),
-         sg.Text("0V, 1 to 999V", size=(14, 1))],
+         sg.Text("0V, 1 to 999V", size=HINT)],
         [sg.Text("Capacitor value", size=LBL), sg.Input(size=(8, 1), key="value"),
-         sg.Text("PF, UF or F", size=(14, 1))],
+         sg.Text("PF, UF or F", size=HINT)],
         [sg.Text("Tolerance +", size=LBL), sg.Input(size=(8, 1), key="tol_plus"),
-         sg.Text("+%", size=(14, 1))],
+         sg.Text("+%", size=HINT)],
         [sg.Text("Tolerance -", size=LBL), sg.Input(size=(8, 1), key="tol_minus"),
-         sg.Text("-%", size=(14, 1))],
+         sg.Text("-%", size=HINT)],
         [sg.Text("Test type", size=LBL),
-         sg.Combo(TST_TYPE, default_value=TST_TYPE[0], key="tst_type",
+         sg.Combo(C_T_TYPE, default_value=C_T_TYPE[0], key="c_t_type",
                   readonly=True, size=(20, 1))],
-        [sg.Checkbox("Calibrated", default=False, key="cal_oke"),
-         sg.Checkbox("Run all tests", default=False, key="run_all")],         
-        #[sg.Text("", size=LBL), sg.Checkbox("Run all tests", default=False, key="run_all")],
+    ]
+    ind_settings = [
+        [sg.Text("Ind type", size=LBL),
+         sg.Combo(IND_TYPE, default_value=IND_TYPE[0], key="ind_type",
+                  readonly=True, size=(20, 1))],
+        [sg.Text("Induction value", size=LBL), sg.Input(size=(8, 1), key="ind_value"),
+         sg.Text("UH, MH or H", size=HINT)],
+        [sg.Text("Test type", size=LBL),
+         sg.Combo(I_T_TYPE, default_value=I_T_TYPE[0], key="i_t_type",
+                  readonly=True, size=(20, 1))],
     ]
     RES = (20, 1)
-    results = [
-        [sg.Text("Capacity", size=(12, 1)), sg.Text("", size=RES, key="-CAP-", relief=sg.RELIEF_SUNKEN)],
-        [sg.Text("Leakage I", size=(12, 1)), sg.Text("", size=RES, key="-LKI-", relief=sg.RELIEF_SUNKEN)],
-        [sg.Text("Leakage R", size=(12, 1)), sg.Text("", size=RES, key="-LKR-", relief=sg.RELIEF_SUNKEN)],
-        [sg.Text("Diel. absorption", size=(12, 1)), sg.Text("", size=RES, key="-D/A-", relief=sg.RELIEF_SUNKEN)],
-        [sg.Text("ESR", size=(12, 1)), sg.Text("", size=RES, key="-ESR-", relief=sg.RELIEF_SUNKEN)],
+    RLBL = (12, 1)
+    cap_results = [
+        [sg.Text("Capacity", size=RLBL), sg.Text("", size=RES, key="-CAP-", relief=sg.RELIEF_SUNKEN)],
+        [sg.Text("Leakage I", size=RLBL), sg.Text("", size=RES, key="-LKI-", relief=sg.RELIEF_SUNKEN)],
+        [sg.Text("Leakage R", size=RLBL), sg.Text("", size=RES, key="-LKR-", relief=sg.RELIEF_SUNKEN)],
+        [sg.Text("Diel. absorption", size=RLBL), sg.Text("", size=RES, key="-D/A-", relief=sg.RELIEF_SUNKEN)],
+        [sg.Text("ESR", size=RLBL), sg.Text("", size=RES, key="-ESR-", relief=sg.RELIEF_SUNKEN)],
+    ]
+    ind_results = [
+        [sg.Text("Induction", size=RLBL), sg.Text("", size=RES, key="-IND-", relief=sg.RELIEF_SUNKEN)],
+        [sg.Text("Ringer", size=RLBL), sg.Text("", size=RES, key="-RIN-", relief=sg.RELIEF_SUNKEN)],
+    ]
+    test = [
+        [sg.Radio("Capacitor", "mode", default=True, key="mode_cap", enable_events=True, size=(12, 1)),
+         sg.Radio("Inductor", "mode", key="mode_ind", enable_events=True, size=(12, 1)),
+         sg.Checkbox("Zero checked", default=False, key="cal_oke", size=(14, 1)),
+         sg.Checkbox("Run all tests", default=False, key="run_all")],
     ]
     return [
-        [sg.Frame("Capacitor test settings", settings, vertical_alignment="top"),
-         sg.Frame("Measurement results", results, vertical_alignment="top")],
+        [sg.Frame("Capacitor test settings", cap_settings, vertical_alignment="top"),
+         sg.Frame("Capacitor results", cap_results, vertical_alignment="top")],
+        [sg.Frame("Inductor test settings", ind_settings, vertical_alignment="top"),
+         sg.Frame("Inductor results", ind_results, vertical_alignment="top")],
+        [sg.Frame("Test", test, expand_x=True)],
         [sg.Button("Test", size=(8, 1)), sg.Button("Stop", size=(8, 1)),
          sg.Button("Exit", size=(8, 1)),
          sg.Text("Status", size=(6, 1), pad=((30, 5), 3)),
@@ -308,17 +397,46 @@ def make_layout(sg):
     ]
 
 
+def set_mode(window, cap):
+    """Grey out the settings of the mode that is not selected."""
+    for key in CAP_KEYS:
+        window[key].update(disabled=not cap)
+    for key in IND_KEYS:
+        window[key].update(disabled=cap)
+
+
 def main():
     import FreeSimpleGUI as sg              # pip install FreeSimpleGUI (LGPL v3+)
 
     layout = make_layout(sg)
     window = sg.Window("LC102 - IB78 tester", layout, finalize=True)
+    set_mode(window, cap=True)
 
     # The reader thread may not touch the window directly; it posts events.
     link = IB78Link(PORT, lambda line: window.write_event_value("-RX-", line))
     stop_flag = threading.Event()
     worker = None
     last = {"line": None, "repeats": 0}
+    # cap_used: a capacitor test has run; mode_cap: capacitor mode selected.
+    # Either one means 0V is sent when the program ends.
+    state = {"cap_used": False, "mode_cap": True, "shut": False}
+
+    def shutdown():
+        """Runs once, from the finally block below or from atexit."""
+        if state["shut"]:
+            return
+        state["shut"] = True
+        stop_flag.set()
+        if worker is not None and worker.is_alive():
+            worker.join(timeout=2 * REPLY_TIMEOUT + 2)
+        safe_shutdown(link, state["cap_used"] or state["mode_cap"])
+
+    atexit.register(shutdown)               # backup if the program ends elsewhere
+    def on_signal(signum, frame):           # e.g. the system closing the program
+        raise SystemExit(1)
+    for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), on_signal)
 
     def log(text):
         if last["repeats"]:
@@ -336,44 +454,63 @@ def main():
     def post(event, text):
         window.write_event_value(event, text)
 
-    while True:
-        event, values = window.read()
-        if event in (sg.WIN_CLOSED, "Exit"):
-            break
+    try:
+        while True:
+            event, values = window.read()
+            if event in (sg.WIN_CLOSED, "Exit"):
+                break
 
-        if event == "-RX-":                     # a line from the instrument
-            line = values[event]
-            log_rx(line)
-            if line[:3] in RESULT_KEYS:
-                name, value, flag, text = parse_result(line)
-                window[RESULT_KEYS[name]].update(text)
-            elif line.startswith("ERR"):
-                window["-STS-"].update(err_txt(line))
+            if event == "-RX-":                     # a line from the instrument
+                line = values[event]
+                log_rx(line)
+                if line[:3] in RESULT_KEYS:
+                    name, value, flag, text = parse_result(line)
+                    window[RESULT_KEYS[name]].update(text)
+                elif line.startswith("ERR"):
+                    window["-STS-"].update(err_txt(line))
 
-        elif event == "-STATUS-":
-            log("  status: " + values[event])
-            last["line"] = None
-            window["-STS-"].update(values[event])
-            window["Test"].update(disabled=False)
+            elif event == "-STATUS-":
+                log("  status: " + values[event])
+                last["line"] = None
+                window["-STS-"].update(values[event])
+                window["Test"].update(disabled=False)
 
-        elif event == "-LOG-":
-            log(values[event])
-            last["line"] = None                 # show the reply to this command
+            elif event == "-LOG-":
+                log(values[event])
+                last["line"] = None                 # show the reply to this command
 
-        elif event == "Test" and (worker is None or not worker.is_alive()):
-            if values["cal_oke"]:
-                for key in RESULT_KEYS.values():
-                    window[key].update("")
-                params = {"type": CAP_ABRV[CAP_TYPE.index(values["cap_type"])]}
+            elif event in ("mode_cap", "mode_ind"):
+                set_mode(window, cap=values["mode_cap"])
+                state["mode_cap"] = values["mode_cap"]
+
+            elif event == "Test" and (worker is None or not worker.is_alive()):
+                if not values["cal_oke"]:
+                    window["-STS-"].update("Zero check the instrument first (zero & open)")
+                    continue
+                cap = values["mode_cap"]
+                if cap:
+                    params = {"mode": "cap",
+                              "type": CAP_ABRV[CAP_TYPE.index(values["cap_type"])]}
+                    fields = CAP_FIELDS
+                    tests = C_T_ABRV if values["run_all"] else \
+                        [C_T_ABRV[C_T_TYPE.index(values["c_t_type"])]]
+                else:
+                    params = {"mode": "ind",
+                              "type": IND_ABRV[IND_TYPE.index(values["ind_type"])]}
+                    fields = IND_FIELDS
+                    tests = I_T_ABRV if values["run_all"] else \
+                        [I_T_ABRV[I_T_TYPE.index(values["i_t_type"])]]
                 problem = None
-                for field in ("volt", "value", "tol_plus", "tol_minus"):
+                for field in fields:
                     params[field], err = chk_fmt(values[field], field)
                     problem = problem or err
                 if problem:
                     window["-STS-"].update(problem)
                     continue
-                tests = TST_ABRV if values["run_all"] else \
-                    [TST_ABRV[TST_TYPE.index(values["tst_type"])]]
+                for name in (C_T_ABRV if cap else I_T_ABRV):
+                    window[RESULT_KEYS[name]].update("")
+                if cap:
+                    state["cap_used"] = True
                 stop_flag.clear()
                 window["Test"].update(disabled=True)
                 window["-STS-"].update("Testing...")
@@ -381,26 +518,19 @@ def main():
                                           args=(link, params, tests, post, stop_flag),
                                           daemon=True)
                 worker.start()
-            else:
-                status = "Calibrate instrument !! (Zero & Open)"
-                post("-STATUS-", status)
 
-        elif event == "Stop":
-            if worker is not None and worker.is_alive():
-                stop_flag.set()                 # the sequence sends CPO and SI
-                window["-STS-"].update("Stopping")
-            else:
-                link.send("CPO")
-                link.listen_off()
-
-    stop_flag.set()
-    if worker is not None:
-        worker.join(timeout=REPLY_TIMEOUT + 1)
-    link.send("CPO")
-    link.listen_off()
-    time.sleep(0.2)
-    link.close()
-    window.close()
+            elif event == "Stop":
+                if worker is not None and worker.is_alive():
+                    stop_flag.set()                 # the sequence sends 0V, CPO and SI
+                    window["-STS-"].update("Stopping")
+                else:
+                    if values["mode_cap"]:
+                        link.send("0V")
+                    link.send("CPO")
+                    link.listen_off()
+    finally:
+        shutdown()
+        window.close()
 
 
 if __name__ == "__main__":
