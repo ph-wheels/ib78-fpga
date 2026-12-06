@@ -61,6 +61,12 @@ IND_FIELDS = ("ind_value",)
 CAP_KEYS = ("cap_type", "c_t_type") + CAP_FIELDS
 IND_KEYS = ("ind_type", "i_t_type") + IND_FIELDS
 
+# Replies that end a test without a measurement: warning text, and the word
+# shown in the result box of the test concerned.
+ALARMS = {"SHT": ("Capacitor is shorted, take care !", "SHORTED"),
+          "OPN": ("Inductor coil is open !", "OPEN")}
+ALARM_TEXTS = tuple(text for text, _ in ALARMS.values())
+
 ERR_MSG = ["Component Type selection error",
            "Entered value beyond range of unit",
            "Entered value beyond range of test",
@@ -221,19 +227,24 @@ class IB78Link:
             except queue.Empty:
                 return lines
 
-    def wait_reply(self, timeout, want=None):
+    def wait_reply(self, timeout, want=None, stop=None):
         """Next reply line, or None after `timeout` seconds. With `want`,
-        skip lines that do not start with one of those prefixes (or ERR)."""
+        skip lines that do not start with one of those prefixes (ERR, SHT
+        and OPN always come through). Returns None at once when `stop` is set,
+        so Stop and Exit don't have to wait for a slow measurement."""
         end = time.monotonic() + timeout
         while True:
             left = end - time.monotonic()
             if left <= 0:
                 return None
-            try:
-                line = self.replies.get(timeout=left)
-            except queue.Empty:
+            if stop is not None and stop.is_set():
                 return None
-            if want is None or line.startswith("ERR") or line[:3] in want:
+            try:
+                line = self.replies.get(timeout=min(left, 0.1))
+            except queue.Empty:
+                continue
+            if (want is None or line.startswith("ERR") or line[:3] in ALARMS
+                    or line[:3] in want):
                 return line
 
     def close(self):
@@ -267,6 +278,13 @@ def run_sequence(link, params, tests, post, stop_flag):
                 if late_err and prev is not None:
                     status = err_txt(late_err[0]) + " (after " + prev + ")"
                     return
+                late_alarm = [l for l in stale if l[:3] in ALARMS]
+                if late_alarm and prev is not None:
+                    text, word = ALARMS[late_alarm[0][:3]]
+                    if prev in RESULT_KEYS:
+                        post("-MARK-", prev + "|" + word)
+                    status = text
+                    return
                 post("-LOG-", "> " + cmd)
                 link.send(cmd)
                 prev = cmd
@@ -275,7 +293,11 @@ def run_sequence(link, params, tests, post, stop_flag):
                 # Other lines in between are repeats and are skipped here
                 # (the window still shows them).
                 reply = link.wait_reply(RESULT_TIMEOUT if is_test else REPLY_TIMEOUT,
-                                        want=[cmd] if is_test else ["NFC"])
+                                        want=[cmd] if is_test else ["NFC"],
+                                        stop=stop_flag)
+                if stop_flag.is_set():
+                    status = "Stopped"
+                    return
                 if reply is None:
                     if is_test:
                         status = "No result for " + cmd
@@ -283,6 +305,12 @@ def run_sequence(link, params, tests, post, stop_flag):
                     continue                    # setting without a reply: go on
                 if reply.startswith("ERR"):
                     status = err_txt(reply) + " (after " + cmd + ")"
+                    return
+                if reply[:3] in ALARMS:         # shorted capacitor / open coil:
+                    text, word = ALARMS[reply[:3]]   # no sense in more tests
+                    if cmd in RESULT_KEYS:
+                        post("-MARK-", cmd + "|" + word)
+                    status = text
                     return
                 time.sleep(CMD_GAP)
     finally:
@@ -412,8 +440,12 @@ def main():
     window = sg.Window("LC102 - IB78 tester", layout, finalize=True)
     set_mode(window, cap=True)
 
-    # The reader thread may not touch the window directly; it posts events.
-    link = IB78Link(PORT, lambda line: window.write_event_value("-RX-", line))
+    # The threads never touch the window: they put their messages in this
+    # queue, and the event loop below picks them up. (Calling the window
+    # from a thread makes that thread wait for the window, which can make
+    # the window and the thread wait for each other.)
+    ui_q = queue.Queue()
+    link = IB78Link(PORT, lambda line: ui_q.put(("-RX-", line)))
     stop_flag = threading.Event()
     worker = None
     last = {"line": None, "repeats": 0}
@@ -452,82 +484,106 @@ def main():
             last["line"] = line
 
     def post(event, text):
-        window.write_event_value(event, text)
+        ui_q.put((event, text))
 
     try:
         while True:
-            event, values = window.read()
+            event, values = window.read(timeout=50)
             if event in (sg.WIN_CLOSED, "Exit"):
                 break
 
-            if event == "-RX-":                     # a line from the instrument
-                line = values[event]
-                log_rx(line)
-                if line[:3] in RESULT_KEYS:
-                    name, value, flag, text = parse_result(line)
-                    window[RESULT_KEYS[name]].update(text)
-                elif line.startswith("ERR"):
-                    window["-STS-"].update(err_txt(line))
+            # the window's own event, then the messages from the threads
+            pending = [] if event == sg.TIMEOUT_KEY else [(event, None)]
+            while True:
+                try:
+                    pending.append(ui_q.get_nowait())
+                except queue.Empty:
+                    break
 
-            elif event == "-STATUS-":
-                log("  status: " + values[event])
-                last["line"] = None
-                window["-STS-"].update(values[event])
-                window["Test"].update(disabled=False)
+            for event, payload in pending:
+                if payload is not None:             # a thread message
+                    values[event] = payload
 
-            elif event == "-LOG-":
-                log(values[event])
-                last["line"] = None                 # show the reply to this command
+                if event == "-RX-":                     # a line from the instrument
+                    line = values[event]
+                    log_rx(line)
+                    if line[:3] in RESULT_KEYS:
+                        name, value, flag, text = parse_result(line)
+                        window[RESULT_KEYS[name]].update(text)
+                    elif line.startswith("ERR"):
+                        window["-STS-"].update(err_txt(line))
+                    elif line[:3] in ALARMS:            # SHT / OPN: warn at once
+                        window["-STS-"].update(ALARMS[line[:3]][0], text_color="red")
 
-            elif event in ("mode_cap", "mode_ind"):
-                set_mode(window, cap=values["mode_cap"])
-                state["mode_cap"] = values["mode_cap"]
+                elif event == "-MARK-":                 # SHORTED / OPEN in a result box
+                    name, word = values[event].split("|")
+                    window[RESULT_KEYS[name]].update(word, text_color="red")
 
-            elif event == "Test" and (worker is None or not worker.is_alive()):
-                if not values["cal_oke"]:
-                    window["-STS-"].update("Zero check the instrument first (zero & open)")
-                    continue
-                cap = values["mode_cap"]
-                if cap:
-                    params = {"mode": "cap",
-                              "type": CAP_ABRV[CAP_TYPE.index(values["cap_type"])]}
-                    fields = CAP_FIELDS
-                    tests = C_T_ABRV if values["run_all"] else \
-                        [C_T_ABRV[C_T_TYPE.index(values["c_t_type"])]]
-                else:
-                    params = {"mode": "ind",
-                              "type": IND_ABRV[IND_TYPE.index(values["ind_type"])]}
-                    fields = IND_FIELDS
-                    tests = I_T_ABRV if values["run_all"] else \
-                        [I_T_ABRV[I_T_TYPE.index(values["i_t_type"])]]
-                problem = None
-                for field in fields:
-                    params[field], err = chk_fmt(values[field], field)
-                    problem = problem or err
-                if problem:
-                    window["-STS-"].update(problem)
-                    continue
-                for name in (C_T_ABRV if cap else I_T_ABRV):
-                    window[RESULT_KEYS[name]].update("")
-                if cap:
-                    state["cap_used"] = True
-                stop_flag.clear()
-                window["Test"].update(disabled=True)
-                window["-STS-"].update("Testing...")
-                worker = threading.Thread(target=run_sequence,
-                                          args=(link, params, tests, post, stop_flag),
-                                          daemon=True)
-                worker.start()
+                elif event == "-STATUS-":
+                    log("  status: " + values[event])
+                    last["line"] = None
+                    alarm = values[event].startswith(ALARM_TEXTS)
+                    window["-STS-"].update(values[event],
+                                           text_color="red" if alarm else sg.theme_text_color())
+                    window["Test"].update(disabled=False)
 
-            elif event == "Stop":
-                if worker is not None and worker.is_alive():
-                    stop_flag.set()                 # the sequence sends 0V, CPO and SI
-                    window["-STS-"].update("Stopping")
-                else:
-                    if values["mode_cap"]:
-                        link.send("0V")
-                    link.send("CPO")
-                    link.listen_off()
+                elif event == "-LOG-":
+                    log(values[event])
+                    last["line"] = None                 # show the reply to this command
+
+                elif event in ("mode_cap", "mode_ind"):
+                    set_mode(window, cap=values["mode_cap"])
+                    state["mode_cap"] = values["mode_cap"]
+
+                elif event == "Test":
+                    if worker is not None and worker.is_alive():
+                        worker.join(timeout=1.0)        # previous test just finishing
+                        if worker.is_alive():
+                            continue                    # still running: ignore the click
+                    if not values["cal_oke"]:
+                        window["-STS-"].update("Zero check the instrument first (zero & open)")
+                        continue
+                    cap = values["mode_cap"]
+                    if cap:
+                        params = {"mode": "cap",
+                                  "type": CAP_ABRV[CAP_TYPE.index(values["cap_type"])]}
+                        fields = CAP_FIELDS
+                        tests = C_T_ABRV if values["run_all"] else \
+                            [C_T_ABRV[C_T_TYPE.index(values["c_t_type"])]]
+                    else:
+                        params = {"mode": "ind",
+                                  "type": IND_ABRV[IND_TYPE.index(values["ind_type"])]}
+                        fields = IND_FIELDS
+                        tests = I_T_ABRV if values["run_all"] else \
+                            [I_T_ABRV[I_T_TYPE.index(values["i_t_type"])]]
+                    problem = None
+                    for field in fields:
+                        params[field], err = chk_fmt(values[field], field)
+                        problem = problem or err
+                    if problem:
+                        window["-STS-"].update(problem)
+                        continue
+                    for key in RESULT_KEYS.values():    # clear both frames
+                        window[key].update("", text_color=sg.theme_text_color())
+                    if cap:
+                        state["cap_used"] = True
+                    stop_flag.clear()
+                    window["Test"].update(disabled=True)
+                    window["-STS-"].update("Testing...", text_color=sg.theme_text_color())
+                    worker = threading.Thread(target=run_sequence,
+                                              args=(link, params, tests, post, stop_flag),
+                                              daemon=True)
+                    worker.start()
+
+                elif event == "Stop":
+                    if worker is not None and worker.is_alive():
+                        stop_flag.set()                 # the sequence sends 0V, CPO and SI
+                        window["-STS-"].update("Stopping")
+                    else:
+                        if values["mode_cap"]:
+                            link.send("0V")
+                        link.send("CPO")
+                        link.listen_off()
     finally:
         shutdown()
         window.close()
