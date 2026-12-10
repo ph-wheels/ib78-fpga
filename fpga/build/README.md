@@ -14,7 +14,7 @@ the IB78's handshake behind it.
 | D2 | 4 | P21 | 10 |
 | D3 | 3 | P22 | 9 |
 | D4 | 8 | P23 | 8 |
-| D5 | 7 | CS# (not needed: tied to GND on the IB78) | 6 |
+| D5 | 7 | P2_DIR: direction output for the 74LVC245 version; otherwise leave unconnected | – |
 | GND | | GND | 12 |
 
 Four more header pins are diagnostic outputs for a logic analyzer:
@@ -35,6 +35,24 @@ Do **not** connect the 8243 socket's VCC (pin 24) to the FPGA board.
 A simple way to connect: take the 8243 out of its socket on the IB78 and
 wire the socket's pins 7–12 to the Alhambra II header. Everything else on
 the IB78 then has no connection to the instrument.
+
+**Level translation for a permanent build.** Two versions, both powered
+from the Alhambra II's 3.3 V (the instrument connector has no 5 V):
+
+1. `ib78_level_shifter.svg`: one SN74CB3T3384 bus switch between the
+   instrument bus and header pins D0–D4. No direction control; D5 stays
+   unconnected. The 8-switch SN74CB3T3245 works the same way.
+
+   ![Bus switch version](ib78_level_shifter.svg)
+
+2. `ib78_lvc245.svg`: a 74LVC245A for P20–P23 and a 74LVC1G125 for PROG,
+   for when the bus switches are hard to get. D5 (P2_DIR) sets the 245's
+   direction: high exactly while the FPGA drives P20–P23.
+
+   ![74LVC245 version](ib78_lvc245.svg)
+
+The FPGA's CS# input is gone: CS# is tied to GND at the 8243, and D5 is
+now the P2_DIR output.
 
 **Voltage levels.** The Alhambra II header pins are 5V tolerant through
 200 Ω series resistors; the iCE40 itself is rated to 3.6 V on its pins.
@@ -97,7 +115,6 @@ the clock at 48 MHz (about 86 MHz possible).
 | `ECHO` | 0 | 1 = the FPGA echoes what you type |
 | `ALWAYS_LISTEN` | 0 | 1 = accept instrument output at any time |
 | `USE_RTS` | 0 | 1 = stop sending to the PC when it raises RTS |
-| `USE_CS` | 0 | 1 = use the CS# input (D5) |
 
 ## Files
 

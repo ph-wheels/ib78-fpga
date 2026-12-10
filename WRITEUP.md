@@ -253,7 +253,43 @@ Built with Apio and loaded onto the Alhambra II, it worked on the first
 attempt with the instrument. Bytes go to the instrument in about 0.1 ms
 instead of 2.75 ms.
 
-## 7. Open points
+## 7. Talking to the LC102 from a PC
+
+A Python program (`app/`) runs the LC102's capacitor tests through the new
+interface. Getting it reliable showed how the instrument behaves on the
+serial side:
+
+- **It repeats its last line.** After a command, the LC102 keeps sending its
+  current status (`NFC  0000.`, `CPO  0000.`) or latest reading
+  (`CAP00090.6E-06G`) for as long as it is allowed to send.
+- **This is why the IB78 rationed replies.** The original board accepted
+  instrument output only after the computer had sent something. The FPGA
+  copies that by allowing one reply line per line sent, but then the
+  repeats use up the allowance and genuine replies arrive one command late.
+  The program therefore switches the FPGA's "always listen" mode on (DC2)
+  during a test sequence and off (SI) afterwards, so the stream stops.
+- **Old lines must be dropped before each command.** Copies of the previous
+  status pile up; only a line arriving after the command can count as its
+  reply.
+- **Settings are answered in groups.** NFC arrives in bursts about every
+  2–3 seconds rather than once per setting, so the program matches test
+  results by name and treats an ERR that arrives late as an answer to the
+  previous command.
+- **Timing.** Settings need about 2 s, a capacitance measurement about 1 s,
+  leakage current about 4 s, leakage resistance about 12 s, dielectric
+  absorption about 6 s and ESR about 2 s. After the leakage-resistance and
+  dielectric-absorption tests the LC102 needs about 5 s before it accepts
+  the next setting. A full run of all five tests takes about a minute.
+- **Result format.** The value follows the test name directly, with a
+  G or B flag at the end (probably good/bad). A value of 8888 with no flag,
+  seen for leakage resistance, probably means out of range.
+
+Replacing fixed 1.5 s pauses with waiting for these replies, and reading
+the port in a background thread, made a full run take about a minute
+instead of a frozen window for 45 seconds plus measuring time, with results
+shown as they arrive.
+
+## 8. Open points
 
 - **Level translation.** The Alhambra II header is 5V tolerant through
   200 Ω series resistors, which is fine for testing. A permanent build

@@ -10,7 +10,7 @@ set_io P2[0]  1   # D1  -> 8243 pin 11 (P20)
 set_io P2[1]  4   # D2  -> 8243 pin 10 (P21)
 set_io P2[2]  3   # D3  -> 8243 pin 9  (P22)
 set_io P2[3]  8   # D4  -> 8243 pin 8  (P23)
-set_io CSN    7   # D5  (optional)
+set_io P2_DIR 7   # D5  direction for an optional 74LVC245 (high = FPGA drives P20-P23)
 set_io MON_RX 10  # D6  monitor: PC -> FPGA serial
 set_io MON_TX 9   # D7  monitor: FPGA -> PC serial
 set_io MON_TO_INST   20  # D8  monitor: bytes to the instrument (230400 8N1)

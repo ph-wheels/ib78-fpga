@@ -19,5 +19,6 @@
    PC received: "NFC  0000.     ~|"   (~ = CR, | = LF)
 --- 5: monitor pins carry exactly the instrument traffic
    monitor D8: 796 bytes (instrument received 796); monitor D9: 561 bytes (instrument sent 561); 0 mismatch(es)
+--- 6: P2_DIR: high 7992 times (once per instrument READ), 0 mismatch(es) with the output enable
 --- result: 0 error(s)
-sim/tb_system.v:298: $finish called at 172413846062 (1ps)
+sim/tb_system.v:312: $finish called at 172413846062 (1ps)

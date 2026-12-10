@@ -1,0 +1,45 @@
+timestamp: "10160859733"
+fpga_definition {
+  arch: ice40
+  vendor_part: "ICE40HX4K-TQ144"
+  size: "8k"
+  ice40_params {
+    nextpnr_type: "hx8k"
+    nextpnr_package: "tq144:4k"
+  }
+}
+environment {
+  platform_id: "darwin-arm64"
+  terminal_mode: FORCE_TERMINAL
+  theme_name: "light"
+  yosys_path: "/Users/pvdw/.apio/packages/oss-cad-suite/share/yosys"
+  trellis_path: "/Users/pvdw/.apio/packages/oss-cad-suite/share/trellis"
+  scons_shell_id: "zsh"
+  xilinx_prjxray_db_path: "/Users/pvdw/.apio/packages/openxc7/share/nextpnr/external/prjxray-db"
+  tools_env_mutations {
+    add_to_path: "/Users/pvdw/.apio/packages/oss-cad-suite/bin"
+    add_to_path: "/Users/pvdw/.apio/packages/openxc7/bin"
+    add_to_path: "/Users/pvdw/.apio/packages/verible/bin"
+    delete_env_var: "PYTHONPATH"
+    delete_env_var: "PYTHONHOME"
+    add_env_vars {
+      name: "VERILATOR_ROOT"
+      value: "/Users/pvdw/.apio/packages/oss-cad-suite/share/verilator"
+    }
+    add_env_vars {
+      name: "VIRTUAL_ENV"
+      value: "/Users/pvdw/.apio/packages/oss-cad-suite"
+    }
+    pyinstaller_linux_fix: false
+  }
+}
+apio_env_params {
+  env_name: "default"
+  board_id: "alhambra-ii"
+  top_module: "ib78_top"
+}
+target {
+  upload {
+    programmer_cmd: "openFPGALoader --force-terminal-mode --verify -b ice40_generic --vid 0403 --pid 6010 --busdev-num 0:11 $SOURCE"
+  }
+}

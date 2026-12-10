@@ -18,12 +18,21 @@ module tb_system;
     assign P2 = p2_en ? p2_drv : 4'bzzzz;
     pullup (P2[0]); pullup (P2[1]); pullup (P2[2]); pullup (P2[3]);
 
-    wire mon_to, mon_from;
+    wire mon_to, mon_from, p2_dir;
     ib78_top dut (.CLK(clk), .RX(pc_tx), .TX(dut_tx), .CTS(cts_n), .RTS(1'b0),
-                  .PROG(prog), .CSN(1'b0), .P2(P2),
+                  .PROG(prog), .P2(P2), .P2_DIR(p2_dir),
                   .MON_TO_INST(mon_to), .MON_FROM_INST(mon_from), .LED(led));
 
     integer errors = 0;
+
+    // P2_DIR must follow the FPGA's output enable exactly
+    integer dir_errors = 0, dir_high = 0;
+    reg dir_prev = 1'b0;
+    always @(posedge clk) begin
+        if (p2_dir !== dut.p2_oe) dir_errors = dir_errors + 1;
+        if (p2_dir && !dir_prev) dir_high = dir_high + 1;
+        dir_prev = p2_dir;
+    end
 
     // bus contention check: instrument and DUT driving at once
     always @(posedge clk)
@@ -293,6 +302,11 @@ module tb_system;
         $display("--- 5: monitor pins carry exactly the instrument traffic");
         #3_000_000;
         check_monitors;
+
+        $display("--- 6: P2_DIR: high %0d times (once per instrument READ), %0d mismatch(es) with the output enable",
+                 dir_high, dir_errors);
+        errors = errors + dir_errors;
+        if (dir_high == 0) errors = errors + 1;
 
         $display("--- result: %0d error(s)", errors);
         $finish;

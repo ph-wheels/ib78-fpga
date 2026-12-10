@@ -7,8 +7,11 @@
 //   CTS        to the PC: low = send more   RTS  from the PC (optional)
 //   D0         PROG   from the instrument
 //   D1..D4     P20..P23  (bidirectional)
-//   D5         CS#    optional; leave open if CS# is tied to GND (pull-up
-//              inside, and USE_CS = 0 ignores it anyway)
+//   D5         P2_DIR direction for an optional 74LVC245 between the
+//              instrument and P20..P23: high while the FPGA drives P20..P23
+//              (245 A side = FPGA, B side = instrument, DIR high = A to B).
+//              Leave unconnected without a 245. (CS# is not used: it is
+//              tied to GND at the 8243.)
 //   D6         MON_RX copy of RX: what the PC sends      (logic analyzer)
 //   D7         MON_TX copy of TX: what the FPGA sends    (logic analyzer)
 //   D8         MON_TO_INST    bytes sent to the instrument      (230400 8N1)
@@ -21,8 +24,7 @@ module ib78_top #(
     parameter integer BAUD          = 115_200,
     parameter         ECHO          = 0,
     parameter         ALWAYS_LISTEN = 0,
-    parameter         USE_RTS       = 0,
-    parameter         USE_CS        = 0
+    parameter         USE_RTS       = 0
 ) (
     input  wire       CLK,
     input  wire       RX,
@@ -30,7 +32,7 @@ module ib78_top #(
     output wire       CTS,
     input  wire       RTS,
     input  wire       PROG,
-    input  wire       CSN,
+    output wire       P2_DIR,
     inout  wire [3:0] P2,
     output wire       MON_RX,
     output wire       MON_TX,
@@ -81,7 +83,8 @@ module ib78_top #(
     assign P2 = p2_oe ? p2_out : 4'bzzzz;
     assign p2_in = P2;
 `endif
-    wire cs_n = USE_CS ? CSN : 1'b0;
+    wire cs_n = 1'b0;                 // CS# is tied to GND at the 8243
+    assign P2_DIR = p2_oe;            // same signal that enables the P2 outputs
 
     // ---------------------------------------------- core
     wire st_out, st_in, st_hold, st_listen;
